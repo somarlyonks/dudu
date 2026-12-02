@@ -1,0 +1,37 @@
+{
+    "name": "dudu",
+    "version": "0.1.0",
+    "description": "Single-user, self-hosted webpage-to-single-file-HTML archival and reading pipeline",
+    "private": true,
+    "type": "module",
+    "bin": {
+        "dudu": "./dist/cli.js"
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "typecheck": "tsc --noEmit -p tsconfig.json",
+        "dev": "tsx src/cli.ts",
+        "test": "tsx --test test/*.test.ts",
+        "shortcut": "node scripts/build-shortcut.mjs",
+        "sandbox:build": "./scripts/sandbox.sh build",
+        "sandbox:up": "./scripts/sandbox.sh up",
+        "sandbox:down": "./scripts/sandbox.sh down",
+        "sandbox:status": "./scripts/sandbox.sh status",
+        "sandbox:verify": "./scripts/sandbox.sh verify"
+    },
+    "engines": {
+        "node": ">=24.0.0"
+    },
+    "dependencies": {
+        "@mozilla/readability": "^0.6.0",
+        "@types/node": "^24.0.0",
+        "jsdom": "^26.0.0",
+        "sharp": "^0.34.2"
+    },
+    "devDependencies": {
+        "@types/jsdom": "^21.1.7",
+        "@types/node": "^24.0.0",
+        "tsx": "^4.19.3",
+        "typescript": "^5.8.3"
+    }
+}

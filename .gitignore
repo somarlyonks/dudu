@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+dudu.config.json
+.env
+.env.local
+*.log
+*.shortcut
+.DS_Store

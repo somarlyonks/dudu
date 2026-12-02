@@ -1,0 +1,46 @@
+{
+    "dataRoot": "./data",
+    "timezone": "Asia/Shanghai",
+    "server": {
+        "host": "127.0.0.1",
+        "port": 8787,
+        "apiToken": "replace-with-strong-api-token",
+        "maxQueueSize": 50
+    },
+    "sandbox": {
+        "port": 18990,
+        "token": "replace-with-strong-internal-token",
+        "aptMirror": "http://mirrors.tuna.tsinghua.edu.cn",
+        "npmRegistry": "https://registry.npmmirror.com",
+        "resources": {
+            "proxy": {
+                "cpus": 1,
+                "memory": "256M",
+                "nproc": 64
+            },
+            "capture": {
+                "cpus": 2,
+                "memory": "1024M",
+                "shmSize": "256M",
+                "tmpfsSize": "256m",
+                "nproc": 256
+            },
+            "builder": {
+                "cpus": 2,
+                "memory": "2048M",
+                "stopAfterBuild": true
+            }
+        }
+    },
+    "pipeline": {
+        "captureTimeoutMs": 60000,
+        "captureMaxBytes": 52428800,
+        "captureMaxRedirects": 10,
+        "snapshotMaxBytes": 52428800,
+        "articleMaxBytes": 15728640,
+        "imageMaxWidth": 1200,
+        "sameDomainDelayMs": 1500,
+        "minCjkChars": 120,
+        "minOtherChars": 250
+    }
+}
