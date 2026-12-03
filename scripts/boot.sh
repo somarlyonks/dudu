@@ -158,6 +158,26 @@ probe_roots
 ensure_apiserver
 ensure_sandbox
 
+# Best-effort tailnet exposure (tailnet-only HTTPS proxy in front of 127.0.0.1).
+# Never fatal: a missing/stopped Tailscale must not keep the service down, and the
+# listener stays loopback-only regardless.
+ensure_tailnet() {
+  if [[ "${DUDU_TAILNET_SERVE:-1}" == "0" ]]; then
+    log "tailnet proxy disabled (DUDU_TAILNET_SERVE=0)"
+    return 0
+  fi
+  if [[ ! -x "${ROOT_DIR}/scripts/tailnet.sh" ]]; then
+    return 0
+  fi
+  if "${ROOT_DIR}/scripts/tailnet.sh" up; then
+    log "tailnet proxy applied"
+  else
+    log "warning: tailnet proxy failed; service stays loopback-only"
+  fi
+}
+
+ensure_tailnet
+
 [[ -f "${ROOT_DIR}/dist/cli.js" ]] || die "dist/cli.js missing; run npm run build first"
 
 log "starting dudu core service: node dist/cli.js serve"

@@ -10,11 +10,27 @@ Generates a locally signed `.shortcut` pre-filled from `dudu.config.json` and op
 # Local Mac only (uses server.host:port & server.apiToken from dudu.config.json)
 npm run shortcut -- --open
 
-# For iPhone/iPad over LAN or Tailscale
-npm run shortcut -- --url http://<mac-mini-lan-or-tailscale>:8787 --open
+# For iPhone/iPad: point it at the tailnet URL (see `npm run tailnet:up`)
+npm run shortcut -- --url "$(./scripts/tailnet.sh url)" --open
+
+# Over LAN instead (plain HTTP, IP literal so iOS ATS allows it)
+npm run shortcut -- --url http://192.168.1.50:8787 --open
 ```
 
-Click **Add Shortcut** when Shortcuts opens.
+Click **Add Shortcut** when Shortcuts opens. The API token is baked into the shortcut at sign time, so regenerate it after rotating `server.apiToken`.
+
+Verify it end-to-end from the command line before trusting it on the phone:
+
+```bash
+printf 'https://martinfowler.com/bliki/Bliki.html' | pbcopy
+shortcuts run 'Send to dudu'      # fires the share-sheet path with clipboard input
+```
+
+### Sending It to an iPhone / iPad
+
+Either let iCloud sync it (same Apple ID, Shortcuts.app → it just appears), or AirDrop the `.shortcut` file to the device and tap it to import.
+
+> The `--url` must be reachable **from the device**. `127.0.0.1` only works on the Mac itself; use the tailnet URL (`https://<host>.<tailnet>.ts.net`, recommended: TLS + stable name) or the LAN IP.
 
 Options: `-c <config>`, `--url <base_url>`, `--token <api_token>`, `--name <name>`, `--out <path>`, `--anyone`.
 

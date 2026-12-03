@@ -59,6 +59,18 @@ Default base URL: `http://127.0.0.1:8787`. All endpoints require `Authorization:
 
 One-click clients: [Apple Shortcut](./examples/apple-shortcut.md) · [Browser Bookmarklet](./examples/bookmarklet.md)
 
+### Remote Access (Tailscale)
+
+The service always listens on `127.0.0.1` only. To reach it from your iPhone/iPad/laptop without exposing anything to the public internet, put it behind `tailscale serve` (tailnet-only HTTPS with a MagicDNS certificate, terminated by tailscaled):
+
+```bash
+npm run tailnet:up       # https://<host>.<tailnet>.ts.net -> http://127.0.0.1:8787
+npm run tailnet:status   # serve config + authenticated probe through the tailnet URL
+npm run tailnet:off      # disable the proxy again (service stays loopback-only)
+```
+
+`scripts/boot.sh` re-applies this on every start, so reboot recovery restores both the service and its tailnet URL (a missing/stopped Tailscale is non-fatal; set `DUDU_TAILNET_SERVE=0` in the launchd plist to opt out). `tailscale funnel` is intentionally never used — that would publish the API to the internet.
+
 ## Configuration
 
 Reads `dudu.config.json` from the current directory by default (gitignored; see [dudu.config.example.json](./dudu.config.example.json) for all fields and defaults).
@@ -73,9 +85,10 @@ Reads `dudu.config.json` from the current directory by default (gitignored; see 
 ├── articles/      # Self-contained reading HTML (freely organizable into subfolders)
 ├── snapshots/     # Frozen full-page snapshots for archival and offline replay
 └── .dudu/
-    ├── dudu.sqlite
-    └── tmp/
+    └── tmp/       # Staging; must stay on the same volume as articles/ (atomic rename)
 ```
+
+SQLite (job queue + dedup cache) lives at `<stateRoot>/dudu.sqlite`, defaulting to `<data_root>/.dudu`. Set `stateRoot` to a local path when `dataRoot` sits on a synced folder (iCloud Drive, network share) so live WAL files are never synced mid-write.
 
 ## Scripts
 
@@ -83,6 +96,12 @@ Reads `dudu.config.json` from the current directory by default (gitignored; see 
 npm run typecheck && npm run build && npm test
 
 npm run shortcut -- --open  # Build, sign, and import the Apple Shortcut
+npm run tailnet:up          # Expose the API to your tailnet via `tailscale serve` (tailnet-only)
+npm run tailnet:status      # Show serve config + authenticated probe through the tailnet URL
+npm run tailnet:off         # Disable the tailnet proxy (service stays loopback-only)
+npm run launchd:install     # Install the boot/login agent (apiserver -> sandbox -> serve)
+npm run launchd:status      # Agent state, /status, and sandbox health
+npm run launchd:restart     # Re-run the whole boot chain
 npm run sandbox:build       # Build sandbox images (auto-stops builder VM)
 npm run sandbox:up          # Start proxy and capture microVMs
 npm run sandbox:status      # Show container status, live stats, builder state, and health

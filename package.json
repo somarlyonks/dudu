@@ -22,7 +22,10 @@
         "launchd:uninstall": "./scripts/launchd.sh uninstall",
         "launchd:restart": "./scripts/launchd.sh restart",
         "launchd:status": "./scripts/launchd.sh status",
-        "launchd:logs": "./scripts/launchd.sh logs"
+        "launchd:logs": "./scripts/launchd.sh logs",
+        "tailnet:up": "./scripts/tailnet.sh up",
+        "tailnet:status": "./scripts/tailnet.sh status",
+        "tailnet:off": "./scripts/tailnet.sh off"
     },
     "engines": {
         "node": ">=24.0.0"
