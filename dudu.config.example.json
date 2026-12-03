@@ -1,5 +1,6 @@
 {
     "dataRoot": "./data",
+    "stateRoot": "./data/.dudu",
     "timezone": "Asia/Shanghai",
     "server": {
         "host": "127.0.0.1",

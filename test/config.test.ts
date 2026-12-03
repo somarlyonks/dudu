@@ -65,6 +65,28 @@ test('loadConfig reads nested JSON config, resolves relative dataRoot, and deriv
   }
 });
 
+test('loadConfig defaults stateRoot to <dataRoot>/.dudu and resolves a relative stateRoot against the config dir', async () => {
+  const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dudu-config-state-'));
+  const cfgPath = path.join(tmpDir, 'with-state.json');
+
+  try {
+    await fs.writeFile(cfgPath, JSON.stringify({ dataRoot: './archive' }), 'utf8');
+    const defaulted = loadConfig({}, { configPath: cfgPath });
+    assert.equal(defaulted.stateRoot, path.join(tmpDir, 'archive', '.dudu'));
+
+    await fs.writeFile(
+      cfgPath,
+      JSON.stringify({ dataRoot: './archive', stateRoot: '../local-state' }),
+      'utf8'
+    );
+    const separated = loadConfig({}, { configPath: cfgPath });
+    assert.equal(separated.dataRoot, path.join(tmpDir, 'archive'));
+    assert.equal(separated.stateRoot, path.join(tmpDir, '..', 'local-state'));
+  } finally {
+    await fs.rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test('loadConfig throws on missing or invalid explicit config file', async () => {
   const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'dudu-config-err-'));
   const missingPath = path.join(tmpDir, 'nope.json');

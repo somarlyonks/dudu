@@ -7,3 +7,4 @@ dudu.config.json
 *.log
 *.shortcut
 .DS_Store
+.state/

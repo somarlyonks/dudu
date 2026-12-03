@@ -12,7 +12,7 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
 ### 1. Host Core Runtime: Node.js 24 + TypeScript
 - **Choice**: Native macOS Node.js 24 (`>=24.0.0`) + TypeScript (`src/` -> `dist/`), using Node 24's built-in `node:sqlite` (`DatabaseSync`, WAL mode) instead of native SQLite addons.
 - **Why**: Unifies language/tooling with Playwright, `@mozilla/readability`, `single-file-cli`, and `jsdom`, while eliminating native SQLite compilation fragility.
-- **Configuration**: Unified JSON config file (`dudu.config.json`, gitignored; template in [dudu.config.example.json](./dudu.config.example.json)) shared by [src/config.ts](./src/config.ts), [src/cli.ts](./src/cli.ts), and [scripts/sandbox.sh](./scripts/sandbox.sh). Override path with `-c` / `--config <path>` or `DUDU_CONFIG`. Relative `dataRoot` resolves relative to the config file directory.
+- **Configuration**: Unified JSON config file (`dudu.config.json`, gitignored; template in [dudu.config.example.json](./dudu.config.example.json)) shared by [src/config.ts](./src/config.ts), [src/cli.ts](./src/cli.ts), and [scripts/sandbox.sh](./scripts/sandbox.sh). Override path with `-c` / `--config <path>` or `DUDU_CONFIG`. Relative `dataRoot` / `stateRoot` resolve relative to the config file directory. **Optional `stateRoot`** relocates the SQLite DB (`<stateRoot>/dudu.sqlite`) away from `dataRoot` — use it when `dataRoot` lives on iCloud/network storage so live WAL files never get synced (staging `tmp/` stays inside `dataRoot` because publish-time `rename` must not cross devices).
 - **macOS `sharp` install quirk**: On macOS machines with Homebrew `vips` installed globally, `sharp@0.34.x` postinstall tries to compile from source and may fail. Use prebuilt ARM64 binaries:
   ```bash
   SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm install
@@ -71,7 +71,7 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
   - `sharp` transcodes all inline images to PNG/JPEG (GIF first frame, `.rotate()` EXIF fix + EXIF strip, `.flatten({ background: '#ffffff' })` light opaque compositing, progressive quality/width degradation loop, broken single-image graceful fallback).
 
 ### 6. Storage, Dedup & Atomic Publish
-- **Layout** ([src/storage.ts](./src/storage.ts)): `<data_root>/articles/`, `<data_root>/snapshots/`, `<data_root>/.dudu/{tmp/,dudu.sqlite}`.
+- **Layout** ([src/storage.ts](./src/storage.ts)): `<data_root>/articles/`, `<data_root>/snapshots/`, `<data_root>/.dudu/tmp/` (staging, same volume as `articles/`), and `<stateRoot>/dudu.sqlite` (`stateRoot` defaults to `<data_root>/.dudu`).
 - **Dedup**: On every publish, recursively scans `articles/` (ignoring `.` hidden entries, symlinks, and non-`.html` files), reconciles against SQLite `dedup_cache (rel_path, size, mtime_ms, sha256)`, and returns `duplicate` with lexicographically smallest relative path even if the user manually moved the article into nested subfolders.
 - **Safety**: Writes to `.dudu/tmp/<job_id>/` first, allocates collision-safe filenames (NFC, max 60 chars / 100 UTF-8 bytes, hash/job-id suffixes, never overwrites), atomically renames snapshot then article, cleans tmp.
 
@@ -92,7 +92,7 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
 | `src/snapshot.ts` | Stage 2 size check, blocked-page detection, head-only strict CSP injection |
 | `src/extract/` | Offline extraction (`index.ts`, `rules.ts`, `sanitize.ts`, `normalize.ts`) |
 | `src/render/` | `sharp` image transcoding (`images.ts`) & deterministic `crengine` HTML renderer (`html.ts`) |
-| `src/storage.ts` | `<data_root>` layout, filename sanitization, full-tree dedup cache, atomic publish |
+| `src/storage.ts` | `<data_root>` layout (+ optional local `stateRoot`), filename sanitization, full-tree dedup cache, atomic publish |
 | `src/cli.ts` | `[--config <path>] serve`, `submit [--wait]`, `status`, `list`, `replay` |
 | `test/*.test.ts` | 18 unit & integration tests (`node:test` via `tsx --test`) |
 
