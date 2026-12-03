@@ -8,3 +8,4 @@ dudu.config.json
 *.shortcut
 .DS_Store
 .state/
+.bin/

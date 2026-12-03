@@ -17,7 +17,12 @@
         "sandbox:up": "./scripts/sandbox.sh up",
         "sandbox:down": "./scripts/sandbox.sh down",
         "sandbox:status": "./scripts/sandbox.sh status",
-        "sandbox:verify": "./scripts/sandbox.sh verify"
+        "sandbox:verify": "./scripts/sandbox.sh verify",
+        "launchd:install": "./scripts/launchd.sh install",
+        "launchd:uninstall": "./scripts/launchd.sh uninstall",
+        "launchd:restart": "./scripts/launchd.sh restart",
+        "launchd:status": "./scripts/launchd.sh status",
+        "launchd:logs": "./scripts/launchd.sh logs"
     },
     "engines": {
         "node": ">=24.0.0"
