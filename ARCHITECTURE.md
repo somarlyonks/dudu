@@ -127,11 +127,13 @@
 │       └── YYYY-MM-DD 标题.html
 ├── snapshots/                        # 原始快照目录（与成品目录同根集中存放）
 │   └── YYYY-MM-DD 标题.snapshot.html
-└── .dudu/                            # 内部工作目录（点号隐藏：tmp/ 暂存区、SQLite 任务与查重缓存）
+└── .dudu/                            # 内部工作目录（点号隐藏：tmp/ 暂存区）
+    └── tmp/<job_id>/                 # 暂存区，必须与 articles/ 同卷以保证原子 rename
 ```
 
 - **成品目录纯净性**：`articles/` 内只出现完整发布后的 `.html` 文件与用户子目录，绝不出现半成品、暂存文件、原始快照或内部状态文件。
 - **外部挂载与手工整理友好**：外部只读服务可直接挂载 `articles/`；服务永不干预用户在 `articles/` 下创建的任意子目录与文件整理。
+- **可选独立状态目录（`stateRoot`）**：SQLite 任务队列与查重缓存默认位于 `<data_root>/.dudu/dudu.sqlite`，可通过配置项 `stateRoot`（相对路径按配置文件目录解析）迁至本地磁盘。典型用法：`dataRoot` 放在 iCloud / 网盘等同步目录供多设备阅读，而 `stateRoot` 留在本地 APFS，避免同步工具读写正在写入的 WAL 文件导致数据库损坏。暂存区 `tmp/` 始终保留在 `<data_root>` 卷内（保证发布时 `rename` 不跨设备、保持原子性）；去重缓存可在损坏时安全重建。
 
 ### 6.2 命名规范与查重缓存
 

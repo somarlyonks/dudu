@@ -12,7 +12,7 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
 ### 1. Host Core Runtime: Node.js 24 + TypeScript
 - **Choice**: Native macOS Node.js 24 (`>=24.0.0`) + TypeScript (`src/` -> `dist/`), using Node 24's built-in `node:sqlite` (`DatabaseSync`, WAL mode) instead of native SQLite addons.
 - **Why**: Unifies language/tooling with Playwright, `@mozilla/readability`, `single-file-cli`, and `jsdom`, while eliminating native SQLite compilation fragility.
-- **Configuration**: Unified JSON config file (`dudu.config.json`, gitignored; template in [dudu.config.example.json](./dudu.config.example.json)) shared by [src/config.ts](./src/config.ts), [src/cli.ts](./src/cli.ts), and [scripts/sandbox.sh](./scripts/sandbox.sh). Override path with `-c` / `--config <path>` or `DUDU_CONFIG`. Relative `dataRoot` resolves relative to the config file directory.
+- **Configuration**: Unified JSON config file (`dudu.config.json`, gitignored; template in [dudu.config.example.json](./dudu.config.example.json)) shared by [src/config.ts](./src/config.ts), [src/cli.ts](./src/cli.ts), and [scripts/sandbox.sh](./scripts/sandbox.sh). Override path with `-c` / `--config <path>` or `DUDU_CONFIG`. Relative `dataRoot` / `stateRoot` resolve relative to the config file directory. **Optional `stateRoot`** relocates the SQLite DB (`<stateRoot>/dudu.sqlite`) away from `dataRoot` — use it when `dataRoot` lives on iCloud/network storage so live WAL files never get synced (staging `tmp/` stays inside `dataRoot` because publish-time `rename` must not cross devices).
 - **macOS `sharp` install quirk**: On macOS machines with Homebrew `vips` installed globally, `sharp@0.34.x` postinstall tries to compile from source and may fail. Use prebuilt ARM64 binaries:
   ```bash
   SHARP_IGNORE_GLOBAL_LIBVIPS=1 npm install
@@ -63,7 +63,8 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
 - **Stage 2 Snapshot Hardening** ([src/snapshot.ts](./src/snapshot.ts)): Validates snapshot byte budget, detects HTTP 200 challenge/paywall/WeChat block pages, strips existing CSP and `meta refresh`, and prepends strict CSP to `<head>` **without modifying `<body>` or `<noscript>`**.
 - **Offline Extraction** ([src/extract/index.ts](./src/extract/index.ts)):
   - Strictly offline JSDOM (no `runScripts`, no external resource fetching) with `createQuietVirtualConsole()` to silence third-party CSSOM parse noise (e.g. WeUI stylesheets).
-  - Site rules ([src/extract/rules.ts](./src/extract/rules.ts)) run first (WeChat `mp.weixin.qq.com` + soft-404 check) and fall back to `@mozilla/readability`.
+  - Titles and bylines are normalized generically in [src/extract/normalize.ts](./src/extract/normalize.ts), never per site: `pickQuotedTitleSegment()` unwraps `X 上的 <account>：“<post title>” / X` / `<name> on X: "<title>"` and `stripSiteNameFromTitle()` removes publisher wrappers (`Microservices - Wikipedia`, `Overview | Kubernetes`, `GitHub - org/repo: ...`). Both only fire when the wrapper provably names the site (`og:site_name` / `application-name` / hostname token), and the quoted part must be ≥8 chars and ≥40% of the title, so real subtitles survive. `parseAuthorMetadata()` resolves `meta[name=author]` → `article:author` → `twitter:creator` **before** Readability's DOM-guessed byline and turns profile URLs / `@handles` into `@handle`.
+  - Site rules ([src/extract/rules.ts](./src/extract/rules.ts)) are reserved for content problems: WeChat `mp.weixin.qq.com` container extraction + soft-404 detection. Everything else falls back to `@mozilla/readability`.
   - Promotes inlined `data:image/` inside `<noscript>` fallbacks; replaces `<video>/<audio>/<iframe>` with link placeholders **before** Readability runs (otherwise Readability drops them); unwraps 2-column code line-number tables and single-column layout tables; applies strict HTML + inline SVG whitelist sanitization ([src/extract/sanitize.ts](./src/extract/sanitize.ts)); normalizes headings to start at `<h2>`; detects primary language from actual body text.
 - **Deterministic `crengine` Rendering** ([src/render/html.ts](./src/render/html.ts), [src/render/images.ts](./src/render/images.ts)):
   - Never emits timestamps, UUIDs, or hostnames into HTML; identical snapshot + code produces byte-for-byte identical output (verified via `dudu replay`).
@@ -71,7 +72,7 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
   - `sharp` transcodes all inline images to PNG/JPEG (GIF first frame, `.rotate()` EXIF fix + EXIF strip, `.flatten({ background: '#ffffff' })` light opaque compositing, progressive quality/width degradation loop, broken single-image graceful fallback).
 
 ### 6. Storage, Dedup & Atomic Publish
-- **Layout** ([src/storage.ts](./src/storage.ts)): `<data_root>/articles/`, `<data_root>/snapshots/`, `<data_root>/.dudu/{tmp/,dudu.sqlite}`.
+- **Layout** ([src/storage.ts](./src/storage.ts)): `<data_root>/articles/`, `<data_root>/snapshots/`, `<data_root>/.dudu/tmp/` (staging, same volume as `articles/`), and `<stateRoot>/dudu.sqlite` (`stateRoot` defaults to `<data_root>/.dudu`).
 - **Dedup**: On every publish, recursively scans `articles/` (ignoring `.` hidden entries, symlinks, and non-`.html` files), reconciles against SQLite `dedup_cache (rel_path, size, mtime_ms, sha256)`, and returns `duplicate` with lexicographically smallest relative path even if the user manually moved the article into nested subfolders.
 - **Safety**: Writes to `.dudu/tmp/<job_id>/` first, allocates collision-safe filenames (NFC, max 60 chars / 100 UTF-8 bytes, hash/job-id suffixes, never overwrites), atomically renames snapshot then article, cleans tmp.
 
@@ -84,6 +85,9 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
 | `ARCHITECTURE.md` | Authoritative product & contract specification |
 | `dudu.config.example.json` | Example unified JSON configuration file (copy to `dudu.config.json`) |
 | `scripts/sandbox.sh` | Apple `container` build, `up`/`down`/`restart`/`status`/`logs`/`verify` (reads `dudu.config.json`) |
+| `scripts/boot.sh`, `scripts/launchd.sh` | Boot orchestrator (apiserver -> sandbox -> `serve`) and `ci.dudu.service` LaunchAgent install/uninstall/restart/status |
+| `native/dudu-boot.c`, `scripts/sign-helper.sh` | launchd supervisor binary (holds the narrow Full Disk Access grant, never `exec`s) and its self-signed code-signing identity |
+| `scripts/tailnet.sh` | `tailscale serve` lifecycle: tailnet-only HTTPS proxy in front of `127.0.0.1:<port>` (`up`/`status`/`off`/`url`), re-applied by `boot.sh` |
 | `sandbox/proxy/server.mjs` | Dual-homed no-MITM SSRF proxy + DoH Fake-IP resolver + authenticated control bridge |
 | `sandbox/capture/entrypoint.sh` | Fail-closed route lockdown (drops default routes + prohibits host gateway) & `setpriv` privilege drop |
 | `sandbox/capture/server.mjs` | Resident Chromium + Playwright/CDP + SingleFile freezer inside isolated VM |
@@ -92,7 +96,7 @@ Never implement anything listed in `ARCHITECTURE.md` §1 ("明确不做"), and n
 | `src/snapshot.ts` | Stage 2 size check, blocked-page detection, head-only strict CSP injection |
 | `src/extract/` | Offline extraction (`index.ts`, `rules.ts`, `sanitize.ts`, `normalize.ts`) |
 | `src/render/` | `sharp` image transcoding (`images.ts`) & deterministic `crengine` HTML renderer (`html.ts`) |
-| `src/storage.ts` | `<data_root>` layout, filename sanitization, full-tree dedup cache, atomic publish |
+| `src/storage.ts` | `<data_root>` layout (+ optional local `stateRoot`), filename sanitization, full-tree dedup cache, atomic publish |
 | `src/cli.ts` | `[--config <path>] serve`, `submit [--wait]`, `status`, `list`, `replay` |
 | `test/*.test.ts` | 18 unit & integration tests (`node:test` via `tsx --test`) |
 
@@ -126,9 +130,11 @@ node dist/cli.js replay ./data/snapshots/<file>.snapshot.html --out /tmp/replaye
 - **Verified live on Apple `container` 1.7.1 (macOS 27.2 / Apple Silicon)**:
   - `npm run sandbox:up && npm run sandbox:verify`: all 5 hardening & isolation checks pass (`readOnly=true`, 0 host mounts, UID `1000` + zero caps + `NoNewPrivs=1`, `1.1.1.1:443` `ENETUNREACH`, host gateway `172.30.99.1` `EACCES`, DNS `EAI_AGAIN`, proxy `403 SSRF_BLOCKED`, Chromium `sandboxDisabled: false`, 0 zombies).
   - Live E2E: Martin Fowler (`microservices.html`, 28694 chars) + WeChat (`微服务在微信的架构实践`, 5874 chars) + SSRF loopback block (`invalid-url` in 207ms) + offline `dudu replay` byte-for-byte match (`cmp -s` = 0).
+  - Tailnet deployment: `npm run tailnet:up` proxies `https://<host>.<tailnet>.ts.net` -> `127.0.0.1:8787` via `tailscale serve` (tailnet-only, MagicDNS cert; `funnel` deliberately unused so the API never hits the internet). `POST /jobs` through that HTTPS URL published an article, and the signed Apple Shortcut (`shortcuts run 'Send to dudu'` with a URL on the clipboard) did the same end-to-end.
 - **Remaining open items**:
-  1. **Mac mini unattended reboot recovery**: Configure macOS `launchd` agents (`container system start --enable-kernel-install` -> `scripts/sandbox.sh up --no-build` -> `node dist/cli.js serve`) and verify recovery after power-cycle.
-  2. **Real e-reader typography validation**: Inspect generated reading HTML on KOReader (`crengine`) and Readest (wide tables, dark mode with transparent PNGs, code blocks, inline SVG formulas, title block retention).
+  1. **Mac mini unattended reboot recovery**: `scripts/launchd.sh install` registers the `ci.dudu.service` LaunchAgent running `.bin/dudu-boot scripts/boot.sh` (apiserver -> sandbox `up --no-build` -> `serve`, with keep-alive + bounded retries + dataRoot/stateRoot preflight). Installed and verified via `launchctl kickstart`/`kill -9`; a physical power-cycle is still unverified (needs auto-login, since the agent is a per-user Aqua agent; auto-login is enabled on this host). **TCC caveat**: when `dataRoot` is under `~/Library/Mobile Documents` (iCloud Drive), launchd jobs are denied access and `node`'s `readdirSync` *blocks indefinitely* (no EPERM, no prompt) unless Full Disk Access is granted to the job's responsible process. We therefore run launchd through the tiny supervisor `native/dudu-boot.c` (fork + stay resident + forward signals, **never `exec`**, or the TCC identity would revert to bash) and grant FDA to **`.bin/dudu-boot` only** — not `/bin/bash`, which would hand FDA to every bash-rooted launchd job. `scripts/boot.sh` preflights both roots with a 10s bound and prints that hint.
+  2. **Stable code-signing identity for the helper**: `scripts/sign-helper.sh` creates a self-signed 10-year code-signing cert in `~/Library/Application Support/dudu/signing/` (dedicated keychain + 600-perm password file, `-legacy` PKCS#12 because macOS' Security.framework rejects OpenSSL 3 MACs) and signs the helper. Ad-hoc signatures give a `cdhash`-based designated requirement, so every rebuild would invalidate the FDA grant; the self-signed DR is `identifier "ci.dudu.boot" and certificate leaf = H"..."`, verified unchanged across rebuilds. No system trust change is needed (`codesign` accepts an untrusted self-signed identity; TCC only evaluates the stored DR).
+  3. **Real e-reader typography validation**: Inspect generated reading HTML on KOReader (`crengine`) and Readest (wide tables, dark mode with transparent PNGs, code blocks, inline SVG formulas, title block retention).
 
 ---
 

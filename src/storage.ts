@@ -8,29 +8,39 @@ export interface DataLayout {
   root: string;
   articlesDir: string;
   snapshotsDir: string;
+  /** Directory holding mutable service state (SQLite). May live outside `root`. */
   internalDir: string;
+  /** Staging area. MUST stay on the same volume as `articlesDir` so publishes stay atomic renames. */
   tmpDir: string;
   dbPath: string;
 }
 
-export function getDataLayout(dataRoot: string): DataLayout {
+/**
+ * @param dataRoot   user-visible archive root (`articles/` + `snapshots/`).
+ * @param stateRoot  optional separate location for the SQLite DB (e.g. local disk while
+ *                   `dataRoot` lives on a network/sync folder that must not hold live WAL files).
+ *                   Defaults to `<dataRoot>/.dudu`.
+ */
+export function getDataLayout(dataRoot: string, stateRoot?: string): DataLayout {
   const root = path.resolve(dataRoot);
-  const internalDir = path.join(root, '.dudu');
+  const internalDir = path.resolve(stateRoot ?? path.join(root, '.dudu'));
   return {
     root,
     articlesDir: path.join(root, 'articles'),
     snapshotsDir: path.join(root, 'snapshots'),
     internalDir,
-    tmpDir: path.join(internalDir, 'tmp'),
+    // Staging lives under dataRoot on purpose: `fs.rename` into `articles/` must never cross devices.
+    tmpDir: path.join(root, '.dudu', 'tmp'),
     dbPath: path.join(internalDir, 'dudu.sqlite'),
   };
 }
 
-export async function ensureDataLayout(dataRoot: string): Promise<DataLayout> {
-  const layout = getDataLayout(dataRoot);
+export async function ensureDataLayout(dataRoot: string, stateRoot?: string): Promise<DataLayout> {
+  const layout = getDataLayout(dataRoot, stateRoot);
   await fs.mkdir(layout.articlesDir, { recursive: true });
   await fs.mkdir(layout.snapshotsDir, { recursive: true });
   await fs.mkdir(layout.tmpDir, { recursive: true });
+  await fs.mkdir(layout.internalDir, { recursive: true });
   return layout;
 }
 

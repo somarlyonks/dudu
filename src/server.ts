@@ -104,7 +104,7 @@ export async function startDuduServer(
     error: (m) => console.error(m),
   };
 
-  const layout = await ensureDataLayout(config.dataRoot);
+  const layout = await ensureDataLayout(config.dataRoot, config.stateRoot);
   const db = new DuduDb(layout.dbPath);
   const captureClient = opts.captureClient || new HttpCaptureClient(config);
 

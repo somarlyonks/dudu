@@ -1,5 +1,6 @@
 {
     "dataRoot": "./data",
+    "stateRoot": "./data/.dudu",
     "timezone": "Asia/Shanghai",
     "server": {
         "host": "127.0.0.1",
@@ -33,7 +34,7 @@
         }
     },
     "pipeline": {
-        "captureTimeoutMs": 60000,
+        "captureTimeoutMs": 120000,
         "captureMaxBytes": 52428800,
         "captureMaxRedirects": 10,
         "snapshotMaxBytes": 52428800,

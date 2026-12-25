@@ -122,3 +122,54 @@ test('atomic publish, manual subfolder dedup, delete+resubmit without overwritin
     await fs.rm(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test('separate stateRoot keeps SQLite outside dataRoot while staging stays on the dataRoot volume', async () => {
+  const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'dudu-storage-split-'));
+  const dataRoot = path.join(tmpRoot, 'icloud');
+  const stateRoot = path.join(tmpRoot, 'local-state');
+
+  const layout = await ensureDataLayout(dataRoot, stateRoot);
+  const db = new DuduDb(layout.dbPath);
+
+  try {
+    assert.equal(layout.root, dataRoot);
+    assert.equal(layout.internalDir, stateRoot);
+    assert.equal(layout.dbPath, path.join(stateRoot, 'dudu.sqlite'));
+    assert.equal(layout.articlesDir, path.join(dataRoot, 'articles'));
+    assert.equal(layout.tmpDir, path.join(dataRoot, '.dudu', 'tmp'));
+    assert.ok(await fs.stat(stateRoot));
+
+    const html = '<!DOCTYPE html><html><body>Split root article</body></html>';
+    const published = await stageAndPublish({
+      layout,
+      db,
+      jobId: 'job-split-0001',
+      title: 'Split Root',
+      submittedAtMs: Date.parse('2025-12-02T10:00:00Z'),
+      timezone: 'UTC',
+      snapshotHtml: '<!DOCTYPE html><html><body>snap</body></html>',
+      articleHtml: html,
+    });
+    assert.equal(published.status, 'published');
+
+    const onDisk = await fs.readFile(path.join(layout.articlesDir, published.articlePath), 'utf8');
+    assert.equal(onDisk, html);
+    assert.equal((await fs.readdir(layout.tmpDir)).length, 0);
+
+    const dup = await stageAndPublish({
+      layout,
+      db,
+      jobId: 'job-split-0002',
+      title: 'Split Root',
+      submittedAtMs: Date.parse('2025-12-02T10:00:00Z'),
+      timezone: 'UTC',
+      snapshotHtml: '<!DOCTYPE html><html><body>snap</body></html>',
+      articleHtml: html,
+    });
+    assert.equal(dup.status, 'duplicate');
+    assert.equal(dup.articlePath, published.articlePath);
+  } finally {
+    db.close();
+    await fs.rm(tmpRoot, { recursive: true, force: true });
+  }
+});

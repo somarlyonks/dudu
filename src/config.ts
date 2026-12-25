@@ -5,6 +5,7 @@ export const DEFAULT_CONFIG_FILENAME = 'dudu.config.json';
 
 export interface DuduConfigFile {
   dataRoot?: string;
+  stateRoot?: string;
   timezone?: string;
   server?: {
     host?: string;
@@ -62,6 +63,7 @@ export interface DuduConfigFile {
 
 export interface DuduConfig {
   dataRoot: string;
+  stateRoot: string;
   host: string;
   port: number;
   apiToken: string;
@@ -156,11 +158,16 @@ export function loadConfig(
   const port = positiveInt(server.port, 8787);
   const sandboxPort = positiveInt(sandbox.port, 18990);
   const rawDataRoot = nonEmptyString(fileCfg.dataRoot, './data');
+  const dataRoot = path.resolve(baseDir, rawDataRoot);
+  const rawStateRoot = nonEmptyString(fileCfg.stateRoot, '');
+  // Empty sentinel: the final default is derived from the resolved `dataRoot` (after overrides).
+  const stateRoot = rawStateRoot ? path.resolve(baseDir, rawStateRoot) : '';
   const sandboxUrl = nonEmptyString(sandbox.url, `http://127.0.0.1:${sandboxPort}`).replace(/\/+$/, '');
   const apiUrl = nonEmptyString(server.apiUrl, `http://${host}:${port}`).replace(/\/+$/, '');
 
   const cfg: DuduConfig = {
-    dataRoot: path.resolve(baseDir, rawDataRoot),
+    dataRoot,
+    stateRoot,
     host,
     port,
     apiToken: nonEmptyString(server.apiToken, 'dudu-local-dev-token'),
@@ -169,7 +176,7 @@ export function loadConfig(
     maxQueueSize: positiveInt(server.maxQueueSize, 50),
     sandboxUrl,
     sandboxToken: nonEmptyString(sandbox.token, 'dudu-local-dev-token'),
-    captureTimeoutMs: positiveInt(pipeline.captureTimeoutMs, 60_000),
+    captureTimeoutMs: positiveInt(pipeline.captureTimeoutMs, 120_000),
     captureMaxBytes: positiveInt(pipeline.captureMaxBytes, 50 * 1024 * 1024),
     captureMaxRedirects: positiveInt(pipeline.captureMaxRedirects, 10),
     snapshotMaxBytes: positiveInt(pipeline.snapshotMaxBytes, 50 * 1024 * 1024),
@@ -182,6 +189,7 @@ export function loadConfig(
   };
 
   cfg.dataRoot = path.resolve(cfg.dataRoot);
+  cfg.stateRoot = cfg.stateRoot ? path.resolve(cfg.stateRoot) : path.join(cfg.dataRoot, '.dudu');
   cfg.sandboxUrl = cfg.sandboxUrl.replace(/\/+$/, '');
   cfg.apiUrl = cfg.apiUrl.replace(/\/+$/, '');
   return cfg;
