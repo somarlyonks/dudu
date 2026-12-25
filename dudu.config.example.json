@@ -34,7 +34,7 @@
         }
     },
     "pipeline": {
-        "captureTimeoutMs": 60000,
+        "captureTimeoutMs": 120000,
         "captureMaxBytes": 52428800,
         "captureMaxRedirects": 10,
         "snapshotMaxBytes": 52428800,

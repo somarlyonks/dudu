@@ -176,7 +176,7 @@ export function loadConfig(
     maxQueueSize: positiveInt(server.maxQueueSize, 50),
     sandboxUrl,
     sandboxToken: nonEmptyString(sandbox.token, 'dudu-local-dev-token'),
-    captureTimeoutMs: positiveInt(pipeline.captureTimeoutMs, 60_000),
+    captureTimeoutMs: positiveInt(pipeline.captureTimeoutMs, 120_000),
     captureMaxBytes: positiveInt(pipeline.captureMaxBytes, 50 * 1024 * 1024),
     captureMaxRedirects: positiveInt(pipeline.captureMaxRedirects, 10),
     snapshotMaxBytes: positiveInt(pipeline.snapshotMaxBytes, 50 * 1024 * 1024),
