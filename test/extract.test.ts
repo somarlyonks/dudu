@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { detectTextLanguage, extractArticleFromSnapshot } from '../src/extract/index.js';
-import { normalizeBodyHref, parseExplicitAbsoluteDate, resolveCanonicalUrl } from '../src/extract/normalize.js';
+import {
+  normalizeBodyHref,
+  parseAuthorMetadata,
+  parseExplicitAbsoluteDate,
+  pickQuotedTitleSegment,
+  resolveCanonicalUrl,
+  stripSiteNameFromTitle,
+} from '../src/extract/normalize.js';
 import { PipelineError } from '../src/types.js';
 
 const TINY_PNG_DATA_URI =
@@ -26,6 +33,32 @@ test('URL canonicalization and tracking parameter stripping', () => {
   assert.equal(normalizeBodyHref('/rel?utm_source=x&q=1', 'https://example.com/p'), 'https://example.com/rel?q=1');
   assert.equal(normalizeBodyHref('javascript:alert(1)', 'https://example.com/p'), null);
   assert.equal(normalizeBodyHref('data:text/html,<script>alert(1)</script>', 'https://example.com/p'), null);
+});
+
+test('publisher site-name wrappers are stripped from titles but real subtitles survive', () => {
+  const cases: Array<[string, string, string, string]> = [
+    ['Microservices - Wikipedia', 'en.wikipedia.org', 'https://en.wikipedia.org/wiki/Microservices', 'Microservices'],
+    ['Overview | Kubernetes', 'Kubernetes', 'https://kubernetes.io/docs/concepts/overview/', 'Overview'],
+    ['GitHub - nodejs/node: Node.js', 'GitHub', 'https://github.com/nodejs/node', 'nodejs/node: Node.js'],
+    ['Docs - Foo | Kubernetes', 'Kubernetes', 'https://kubernetes.io/docs/', 'Docs - Foo'],
+    [
+      '一些关于开发的杂谈话题 - 中大型 AI 项目工程治理（上）',
+      'OneVcat',
+      'https://onevcat.com/2026/12/post/',
+      '一些关于开发的杂谈话题 - 中大型 AI 项目工程治理（上）',
+    ],
+    [
+      'Freehand: The Bitter Lesson Comes to Agent Harnesses',
+      'Freehand',
+      'https://microsoft.github.io/FreeHand/',
+      'Freehand: The Bitter Lesson Comes to Agent Harnesses',
+    ],
+    ['Wikipedia', 'Wikipedia', 'https://en.wikipedia.org/wiki/Wikipedia', 'Wikipedia'],
+  ];
+
+  for (const [raw, siteName, url, expected] of cases) {
+    assert.equal(stripSiteNameFromTitle(raw, siteName, url), expected, `${raw} @ ${url}`);
+  }
 });
 
 test('parseExplicitAbsoluteDate rejects relative dates and parses explicit dates', () => {
@@ -75,6 +108,68 @@ test('WeChat adapter extracts metadata, body, inlined images, and detects soft-4
     () => extractArticleFromSnapshot(deletedWx, { finalUrl: 'https://mp.weixin.qq.com/s/deleted' }),
     (err: unknown) => err instanceof PipelineError && err.code === 'empty-content'
   );
+});
+
+test('quoted post titles are unwrapped only when an attribution names the site', () => {
+  const xSite = 'X (formerly Twitter)';
+  const xUrl = 'https://x.com/eladgil/status/2133665154470683001';
+
+  assert.equal(
+    pickQuotedTitleSegment('X 上的 Elad Gil：“AI 10X acceleration in 2027” / X', xSite, xUrl),
+    'AI 10X acceleration in 2027'
+  );
+  assert.equal(
+    pickQuotedTitleSegment('Addy Osmani on X: "Good writing, with or without an agent" / X', xSite, xUrl),
+    'Good writing, with or without an agent'
+  );
+  assert.equal(
+    pickQuotedTitleSegment('Medium: “A very long post title indeed”', 'Medium', 'https://medium.com/p/1'),
+    'A very long post title indeed'
+  );
+
+  // Ordinary titles that merely contain quotes must survive untouched.
+  const untouched = [
+    ['Notes: "The Art of War" reading list', 'Personal Blog', 'https://blog.example.com/a'],
+    ['He said "no" and left - Blog', 'Blog', 'https://blog.example.com/b'],
+    ['"Standalone quoted title" - Example', 'Example', 'https://example.com/c'],
+  ];
+  for (const [raw, siteName, url] of untouched) {
+    assert.equal(pickQuotedTitleSegment(raw, siteName, url), raw, raw);
+  }
+});
+
+test('author metadata resolves profile URLs and handles instead of leaking URLs', () => {
+  assert.deepEqual(parseAuthorMetadata('https://x.com/eladgil'), { handle: 'eladgil' });
+  assert.deepEqual(parseAuthorMetadata('@addyosmani'), { handle: 'addyosmani' });
+  assert.deepEqual(parseAuthorMetadata('https://medium.com/@jane'), { handle: 'jane' });
+  assert.deepEqual(parseAuthorMetadata('王巍 (onevcat)'), { name: '王巍 (onevcat)' });
+  assert.equal(parseAuthorMetadata(''), null);
+
+  const xTitle = 'X 上的 Elad Gil：“AI 10X acceleration in 2027” / X';
+  const xHtml = `<!DOCTYPE html>
+<html>
+<head>
+  <title>${xTitle}</title>
+  <meta property="og:title" content="${xTitle}">
+  <meta property="og:site_name" content="X (formerly Twitter)">
+  <meta property="article:author" content="https://x.com/eladgil">
+  <meta name="twitter:creator" content="@eladgil">
+  <meta property="article:published_time" content="2026-12-17T20:46:29.000Z">
+</head>
+<body>
+  <article>
+    <p>${'Everything continues to accelerate in AI. We are in a period of deep turbulence in tech where nothing seems certain. '.repeat(4)}</p>
+  </article>
+</body>
+</html>`;
+
+  const article = extractArticleFromSnapshot(xHtml, {
+    finalUrl: 'https://x.com/eladgil/status/2133665154470683001?s=12',
+  });
+  assert.equal(article.title, 'AI 10X acceleration in 2027');
+  assert.equal(article.author, '@eladgil');
+  assert.equal(article.publishedTime, '2026-12-17');
+  assert.equal(article.canonicalUrl, 'https://x.com/eladgil/status/2133665154470683001');
 });
 
 test('Generic extraction normalizes code line-number tables, layout tables, SVG XSS, media placeholders, and noscript images', () => {

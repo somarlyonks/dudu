@@ -149,3 +149,216 @@ export function parseExplicitAbsoluteDate(raw: string | null | undefined): strin
 
   return undefined;
 }
+
+const TITLE_SEPARATORS = [' | ', ' - ', ' — ', ' – ', ' · ', ' :: ', ' » ', ' / ', '｜'];
+
+function normalizeSiteToken(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/^(https?:\/\/)?(www\.)?/, '')
+    .replace(/[\s\u3000]+/g, '')
+    .replace(/[()（）\[\]【】"'“”‘’]/g, '')
+    .trim();
+}
+
+/**
+ * Tokens that identify the *site* itself: the whole `og:site_name`, each word of
+ * it (single-character brands such as `X` included), the hostname, and its
+ * labels (`en.wikipedia.org` -> `wikipedia`).
+ */
+function titleSiteTokens(siteName: string, finalUrl: string): Set<string> {
+  const tokens = new Set<string>();
+  const add = (value: string, minLength: number): void => {
+    const token = normalizeSiteToken(value);
+    if (token.length >= minLength) tokens.add(token);
+  };
+
+  add(siteName, 3);
+  for (const word of (siteName || '').split(/[^\p{L}\p{N}]+/u)) {
+    add(word, 1);
+  }
+
+  try {
+    const host = new URL(finalUrl).hostname.toLowerCase().replace(/^www\./, '');
+    add(host, 3);
+    const labels = host.split('.').filter(Boolean);
+    for (const label of labels) {
+      // "com"/"org" style TLDs are not site identities on their own.
+      if (label.length >= 3) add(label, 3);
+    }
+  } catch {
+    // keep whatever tokens we already have
+  }
+
+  return tokens;
+}
+
+function titleWord(userFacingWord: string): string {
+  return normalizeSiteToken(userFacingWord);
+}
+
+/**
+ * Strips site-name wrappers that publishers bolt onto `<title>`, e.g.
+ * `Microservices - Wikipedia`, `Overview | Kubernetes`,
+ * `GitHub - nodejs/node: ...`. Only segments that provably match the site's own
+ * name (`og:site_name`, `application-name`, or a hostname label) are removed,
+ * so legitimate subtitles (`Foo - A Bar Story`) and separators inside the title
+ * survive untouched.
+ */
+export function stripSiteNameFromTitle(rawTitle: string, siteName: string, finalUrl: string): string {
+  const candidates = titleSiteTokens(siteName, finalUrl);
+  const matchesSite = (segment: string): boolean => candidates.has(normalizeSiteToken(segment));
+
+  let title = (rawTitle || '').replace(/\s+/g, ' ').trim();
+  const original = title;
+  if (!title || candidates.size === 0) return title;
+
+  let stripped = false;
+  for (let guard = 0; guard < 4; guard++) {
+    let changed = false;
+
+    for (const separator of TITLE_SEPARATORS) {
+      const index = title.lastIndexOf(separator);
+      if (index <= 0) continue;
+      const head = title.slice(0, index).trim();
+      const tail = title.slice(index + separator.length).trim();
+      if (head.length >= 4 && matchesSite(tail)) {
+        title = head;
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      stripped = true;
+      continue;
+    }
+
+    for (const separator of TITLE_SEPARATORS) {
+      const index = title.indexOf(separator);
+      if (index <= 0) continue;
+      const head = title.slice(0, index).trim();
+      const tail = title.slice(index + separator.length).trim();
+      if (tail.length >= 4 && matchesSite(head)) {
+        title = tail;
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      stripped = true;
+      continue;
+    }
+    break;
+  }
+
+  // Never trade a real title for an empty or site-name-only string.
+  if (!stripped || title.length < 4 || matchesSite(title)) return original;
+  return title;
+}
+
+const QUOTE_DELIMITERS: Array<[string, string]> = [
+  ['\u201c', '\u201d'],
+  ['\u201e', '\u201c'],
+  ['\u300c', '\u300d'],
+  ['\u00ab', '\u00bb'],
+  ['"', '"'],
+];
+
+const TITLE_MAX_CHARS = 200;
+
+/**
+ * Some publishers wrap the real post title in quotes and glue their own name in
+ * front of it, e.g. `X 上的 <account>：“<post title>” / X` or
+ * `<name> on X: "<post title>"`. When (and only when) the text before the quote
+ * is an attribution that mentions the site's own name, the quoted segment is the
+ * title readers actually want.
+ *
+ * Guards keep ordinary titles intact: the quoted part must be at least 8 chars
+ * and at least 40% of the whole title (so `He said "no" and left - Blog` is
+ * untouched), and the attribution must be separated by `:`/`：`/dash and mention
+ * the site as its first or last word.
+ */
+export function pickQuotedTitleSegment(rawTitle: string, siteName: string, finalUrl: string): string {
+  const title = (rawTitle || '').replace(/\s+/g, ' ').trim();
+  if (!title) return title;
+
+  const tokens = titleSiteTokens(siteName, finalUrl);
+  if (tokens.size === 0) return title;
+
+  for (const [open, close] of QUOTE_DELIMITERS) {
+    const start = title.indexOf(open);
+    if (start <= 0) continue;
+    const end = title.indexOf(close, start + open.length);
+    if (end <= start) continue;
+
+    const prefix = title.slice(0, start).trim();
+    const inner = title.slice(start + open.length, end).replace(/\s+/g, ' ').trim();
+    if (inner.length < 8) continue;
+    if (inner.length < title.length * 0.4) continue;
+
+    const attribution = prefix.replace(/[\s:：\-–—]+$/, '').trim();
+    if (attribution === prefix) continue;
+
+    const words = attribution.split(/[\s,;·|]+/).filter(Boolean);
+    if (words.length === 0) continue;
+    const looksLikeAttribution =
+      tokens.has(titleWord(words[0])) ||
+      tokens.has(titleWord(words[words.length - 1])) ||
+      tokens.has(normalizeSiteToken(attribution));
+    if (!looksLikeAttribution) continue;
+
+    return inner.length > TITLE_MAX_CHARS ? `${inner.slice(0, TITLE_MAX_CHARS).trimEnd()}…` : inner;
+  }
+
+  return title;
+}
+
+const HANDLE_PATTERN = /^@([A-Za-z0-9_]{1,30})$/;
+const URL_HANDLE_PATTERN = /^@?([A-Za-z0-9_]{2,30})$/;
+
+export interface AuthorMetadata {
+  name?: string;
+  handle?: string;
+}
+
+/**
+ * Interprets a single author metadata value. Profile URLs (`https://x.com/eladgil`,
+ * `https://medium.com/@jane`) and `@handles` become handles, everything else is a
+ * display name — so `article:author`-as-URL never leaks a raw URL into the byline.
+ */
+export function parseAuthorMetadata(raw: string | null | undefined): AuthorMetadata | null {
+  const value = (raw || '').trim();
+  if (!value) return null;
+
+  if (/^https?:\/\//i.test(value)) {
+    try {
+      const url = new URL(value);
+      const segment = url.pathname.split('/').filter(Boolean).pop() || '';
+      const handle = segment.match(URL_HANDLE_PATTERN);
+      if (handle) return { handle: handle[1] };
+      const name = segment.replace(/[-_]+/g, ' ').trim();
+      return name && name.length <= 120 ? { name } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  if (value.startsWith('@')) {
+    const handle = value.match(HANDLE_PATTERN);
+    if (handle) return { handle: handle[1] };
+  }
+
+  return value.length <= 200 ? { name: value } : null;
+}
+
+export function composeAuthor(reference: AuthorMetadata): string | undefined {
+  const name = (reference.name || '').trim();
+  const handle = (reference.handle || '').trim();
+
+  if (name && handle && !name.toLowerCase().includes(handle.toLowerCase())) {
+    return `${name} (@${handle})`;
+  }
+  if (name) return name;
+  if (handle) return `@${handle}`;
+  return undefined;
+}

@@ -32,6 +32,16 @@ Before making any feature or bugfix change in `src/`, cross-check `ARCHITECTURE.
    - Leave whitelist HTML/SVG sanitization, heading normalization (`>= h2`), and table/code unwrapping to the shared pipeline in `src/extract/index.ts`.
 3. Add a unit test in `test/extract.test.ts` covering both valid extraction and fallback/soft-404 behavior.
 
+## 2b. Title & Byline Normalization (site-agnostic)
+
+Never add a site rule just to clean a title or byline — the shared pipeline in `src/extract/normalize.ts` already covers the common publisher templates:
+
+- `pickQuotedTitleSegment()` — `X 上的 <acct>：“<title>” / X`, `<name> on X: "<title>"`, `Medium: “<title>”`. Fires only when the attribution before the quote names the site and the quoted part is ≥8 chars and ≥40% of the title.
+- `stripSiteNameFromTitle()` — trailing/leading site wrappers (`Foo - Wikipedia`, `Overview | Kubernetes`, `GitHub - org/repo: …`), matched against `og:site_name` / `application-name` / hostname labels.
+- `parseAuthorMetadata()` — profile-URL / `@handle` metadata becomes `@handle`; explicit meta author wins over Readability's byline.
+
+If a *new* generic pattern shows up, extend these functions (with adversarial unit tests in `test/extract.test.ts`) instead of branching on `host`. Site rules are reserved for content extraction problems (see WeChat) or soft-404 detection.
+
 ## 3. Offline Replay Workflow (Fast Iteration Without Network)
 
 Use saved snapshots in `<data_root>/snapshots/` to iterate on extraction rules or `crengine` CSS/image rendering completely offline:

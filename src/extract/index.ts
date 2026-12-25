@@ -1,7 +1,15 @@
 import { Readability } from '@mozilla/readability';
 import { JSDOM, VirtualConsole } from 'jsdom';
 import { PipelineError, type ExtractedArticle } from '../types.js';
-import { normalizeBodyHref, parseExplicitAbsoluteDate, resolveCanonicalUrl } from './normalize.js';
+import {
+  composeAuthor,
+  normalizeBodyHref,
+  parseAuthorMetadata,
+  parseExplicitAbsoluteDate,
+  pickQuotedTitleSegment,
+  resolveCanonicalUrl,
+  stripSiteNameFromTitle,
+} from './normalize.js';
 import { trySiteRuleExtract } from './rules.js';
 import { sanitizeArticleDom } from './sanitize.js';
 
@@ -212,10 +220,19 @@ function extractMetadataFromDoc(doc: Document, finalUrl: string): {
     hostname ||
     'web';
 
-  const author =
-    (doc.querySelector('meta[name="author"]')?.getAttribute('content') || '').trim() ||
-    (doc.querySelector('meta[property="article:author"]')?.getAttribute('content') || '').trim() ||
-    undefined;
+  // Explicit author metadata beats Readability's DOM guess: `article:author` and
+  // `twitter:creator` are often profile URLs/handles (X, Medium, …) that would
+  // otherwise leak into the byline as-is.
+  const metadataAuthors = [
+    parseAuthorMetadata(doc.querySelector('meta[name="author"]')?.getAttribute('content')),
+    parseAuthorMetadata(doc.querySelector('meta[property="article:author"]')?.getAttribute('content')),
+    parseAuthorMetadata(doc.querySelector('meta[name="twitter:creator"]')?.getAttribute('content')),
+  ].filter((entry): entry is NonNullable<typeof entry> => entry !== null);
+
+  const author = composeAuthor({
+    name: metadataAuthors.find((entry) => entry.name)?.name,
+    handle: metadataAuthors.find((entry) => entry.handle)?.handle,
+  });
 
   const pubCandidates = [
     doc.querySelector('meta[property="article:published_time"]')?.getAttribute('content'),
@@ -278,7 +295,7 @@ export function extractArticleFromSnapshot(
       throw new PipelineError('empty-content', 'Readability failed to extract main article content');
     }
     title = (parsed.title || doc.title || '').replace(/\s+/g, ' ').trim();
-    author = (parsed.byline || '').replace(/\s+/g, ' ').trim() || author;
+    author = author || (parsed.byline || '').replace(/\s+/g, ' ').trim() || undefined;
     siteName = (parsed.siteName || '').replace(/\s+/g, ' ').trim() || siteName;
     if (!publishedTime && parsed.publishedTime) {
       publishedTime = parseExplicitAbsoluteDate(parsed.publishedTime);
@@ -289,6 +306,18 @@ export function extractArticleFromSnapshot(
       virtualConsole,
     });
     contentRoot = containerDom.window.document.body;
+  }
+
+  // Unwrap quoted post titles (`X 上的 <account>：“<title>” / X`).
+  title = pickQuotedTitleSegment(title, siteName, options.finalUrl);
+  // Strip publisher site-name wrappers (`Foo - Wikipedia`, `GitHub - org/repo: Foo`).
+  title = stripSiteNameFromTitle(title, siteName, options.finalUrl);
+  if (!title) {
+    // Last resort: some pages (no <title>, no og:title) still expose a description.
+    const description = (doc.querySelector('meta[property="og:description"]')?.getAttribute('content') || '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    title = description.length > 200 ? `${description.slice(0, 200).trimEnd()}…` : description;
   }
 
   if (!title) {
